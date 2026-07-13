@@ -16,6 +16,7 @@ its printed report (which may contain violation-LOCATION pointers, never fixes).
 import io
 import re
 import contextlib
+import ast
 
 import llm
 from controller import CTRL, Stopped
@@ -24,15 +25,21 @@ MAX_ITERS = 12
 
 
 # Pull the model's `var` dict (footprint/interior) out of its reply: take the last ```python```
-# block and exec it. SECURITY: runs model code via exec — keep this server local/trusted.
-# (For untrusted input swap to ast.literal_eval.)
+# block and parse it using ast.literal_eval. 
 def _extract(text, var):
     blocks = re.findall(r"```(?:python)?\s*(.*?)```", text, re.S)
     code = blocks[-1] if blocks else text       # last fenced block, else the whole reply
-    ns = {}
-    exec(code, ns)                      # model output is sandboxed to a data dict
+    code = code.strip()
+    if not code:
+        raise ValueError("Code block is empty")
+    try:
+        ns = ast.literal_eval(code)
+    except (ValueError, SyntaxError) as e:
+        raise ValueError(f"Failed to parse code block: {e}")
+    if not isinstance(ns, dict):
+        raise ValueError("Code block does not evaluate to a dictionary")
     if var not in ns:
-        raise ValueError(f"model output had no `{var}` dict")
+        raise ValueError(f"Code block does not contain `{var}`")
     return ns[var]
 
 
